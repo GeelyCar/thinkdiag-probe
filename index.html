@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ThinkDiag probe</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;padding:14px;background:#f4f6fa;color:#1b2430}
+h1{font-size:20px;margin:0 0 4px}p.s{margin:0 0 12px;color:#5b6675;font-size:13px}
+.card{background:#fff;border-radius:14px;padding:12px;margin-bottom:12px;box-shadow:0 1px 4px #0001}
+button{background:#1a73e8;color:#fff;border:0;border-radius:10px;padding:10px 14px;font-size:14px;margin:3px 3px 3px 0}
+button.g{background:#e3e8ef;color:#1b2430}button:disabled{opacity:.4}
+input,select{padding:9px;border:1px solid #c8d0db;border-radius:8px;font-size:14px;max-width:100%;box-sizing:border-box}
+#log{font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:55vh;overflow:auto;background:#0f172a;color:#d6e2f5;padding:10px;border-radius:10px}
+.ok{color:#7ee787}.er{color:#ff8b8b}.rx{color:#8ecbff}.tx{color:#ffd479}
+</style></head><body>
+<h1>ThinkDiag probe</h1>
+<p class="s">Tiny test: connect over Bluetooth LE, list what the adapter offers, and see if it answers anything. Read-only. Close the Diagzone/ThinkDiag app first. Chrome on Android, https only.</p>
+
+<div class="card">
+<button id="bConn">1. Connect (show all devices)</button>
+<button id="bDisc" class="g" disabled>Disconnect</button>
+<div style="margin-top:6px;font-size:13px" id="st">Not connected</div>
+</div>
+
+<div class="card">
+<b>2. Try talking to it</b><br>
+<div style="margin:6px 0">Write to: <select id="wc"></select></div>
+<div style="margin:6px 0">
+<button class="g" data-t="ATZ">ATZ</button><button class="g" data-t="ATI">ATI</button>
+<button class="g" data-t="ATE0">ATE0</button><button class="g" data-t="0100">0100</button>
+<button class="g" data-t="0902">VIN 0902</button><button class="g" data-t="010C">RPM</button>
+</div>
+<div><input id="cmd" placeholder="text, e.g. ATI" size="14"> <button id="bT">Send text</button></div>
+<div style="margin-top:6px"><input id="hex" placeholder="hex, e.g. 55 AA 01" size="18"> <button id="bH">Send hex</button></div>
+<div style="font-size:12px;color:#5b6675;margin-top:6px">Text commands are sent with a carriage return. If nothing answers, the adapter likely speaks a private protocol that only its own app understands.</div>
+</div>
+
+<div class="card">
+<b>Log</b> <button class="g" id="bCopy">Copy log</button> <button class="g" id="bClr">Clear</button>
+<div id="log"></div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const SV=['0000fff0','0000ffe0','0000ffe5','0000ffd0','0000ffc0','0000ffb0','0000ff00','0000fee0','0000fee7','0000ae00','0000ae30','0000af00','0000180a','0000180f','0000181c','0000fe59','000018f0','0000a000','0000b000','0000e0ff','0000f000','0000f1f0','0000ff10','0000ff12','0000fa00','0000fd00','0000fe00','00001800','00001801',
+ '6e400001-b5a3-f393-e0a9-e50e24dcca9e','49535343-fe7d-4ae5-8fa9-9fafd205e455','e7810a71-73ae-499d-8c15-faa9aef0c3f2','0003cdd0-0000-1000-8000-00805f9b0131','0000fff0-0000-1000-8000-00805f9b34fb','0000ffe0-0000-1000-8000-00805f9b34fb','0000ae00-0000-1000-8000-00805f9b34fb','00010203-0405-0607-0809-0a0b0c0d1912','f000ffc0-0451-4000-b000-000000000000','569a1101-b87f-490c-92cb-11ba5ea5167c','bef8d6c9-9c21-4c9e-b632-bd58c1009f9f','ba5c0000-e0ae-4b6b-9a09-5ce6e4b0a1a5','d0611e78-bbb4-4591-a5f8-487910ae4366','8d53dc1d-1db7-4cd3-868b-8a527460aa84','0000ffa0','0000ff80','0000fe90'
+].map(x=>x.length===8?x+'-0000-1000-8000-00805f9b34fb':x);
+let dev,srv,chars=[],wchar=null,rxbuf='';
+function log(t,c){const d=document.createElement('div');if(c)d.className=c;d.textContent=new Date().toLocaleTimeString()+'  '+t;$('#log').appendChild(d);$('#log').scrollTop=1e9}
+const hex=b=>[...new Uint8Array(b.buffer||b)].map(x=>x.toString(16).padStart(2,'0')).join(' ').toUpperCase();
+const asc=b=>[...new Uint8Array(b.buffer||b)].map(x=>x>=32&&x<127?String.fromCharCode(x):'.').join('');
+function onNote(uuid){return e=>{const v=e.target.value;log('RX '+uuid.slice(4,8)+'  '+hex(v)+'   |'+asc(v)+'|','rx')}}
+$('#bConn').onclick=async()=>{
+ if(!navigator.bluetooth){log('Web Bluetooth is not available here. Use Chrome on Android over https.','er');return}
+ try{
+  log('Opening device picker…');
+  dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SV});
+  log('Selected: '+(dev.name||'(no name)')+'  id='+dev.id,'ok');
+  dev.addEventListener('gattserverdisconnected',()=>{log('Disconnected','er');$('#st').textContent='Disconnected';$('#bDisc').disabled=true});
+  srv=await dev.gatt.connect();log('GATT connected','ok');
+  $('#st').textContent='Connected: '+(dev.name||dev.id);$('#bDisc').disabled=false;
+  let ss=[];try{ss=await srv.getPrimaryServices()}catch(e){log('getPrimaryServices: '+e.message,'er')}
+  log('Services found: '+ss.length);
+  chars=[];$('#wc').innerHTML='';
+  for(const s of ss){
+   log('SERVICE '+s.uuid);
+   let cs=[];try{cs=await s.getCharacteristics()}catch(e){log('  chars error: '+e.message,'er');continue}
+   for(const c of cs){
+    const p=Object.keys(c.properties).filter(k=>c.properties[k]).join(',');
+    log('  CHAR '+c.uuid+'  ['+p+']');
+    chars.push(c);
+    if(c.properties.write||c.properties.writeWithoutResponse){
+     const o=document.createElement('option');o.value=chars.length-1;o.textContent=c.uuid.slice(0,8)+' ['+(c.properties.write?'write':'')+(c.properties.writeWithoutResponse?' noresp':'')+']';$('#wc').appendChild(o)}
+    if(c.properties.read){try{const v=await c.readValue();log('    read: '+hex(v)+'  |'+asc(v)+'|','rx')}catch(e){log('    read failed: '+e.message,'er')}}
+    if(c.properties.notify||c.properties.indicate){try{await c.startNotifications();c.addEventListener('characteristicvaluechanged',onNote(c.uuid));log('    subscribed','ok')}catch(e){log('    subscribe failed: '+e.message,'er')}}
+   }
+  }
+  if(!$('#wc').options.length)log('No writable characteristic found – cannot send commands. Copy this log to me.','er');
+  else log('Ready. Pick a write characteristic and try ATZ / ATI / 0100.','ok');
+ }catch(e){log('Failed: '+(e.name||'')+' '+(e.message||e),'er')}
+};
+$('#bDisc').onclick=()=>{try{dev.gatt.disconnect()}catch(e){}};
+async function send(bytes,label){
+ const c=chars[$('#wc').value];if(!c){log('Connect first and pick a write characteristic','er');return}
+ try{log('TX '+label+'  ('+hex(bytes)+')','tx');
+  if(c.properties.writeWithoutResponse&&!c.properties.write)await c.writeValueWithoutResponse(bytes);else await c.writeValue(bytes)}
+ catch(e){log('Write failed: '+e.message,'er')}
+}
+const enc=t=>new TextEncoder().encode(t+'\r');
+document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>send(enc(b.dataset.t),b.dataset.t));
+$('#bT').onclick=()=>{const t=$('#cmd').value.trim();if(t)send(enc(t),t)};
+$('#bH').onclick=()=>{const a=$('#hex').value.trim().split(/[\s,]+/).filter(Boolean).map(x=>parseInt(x,16));if(a.length&&a.every(x=>x>=0&&x<256))send(new Uint8Array(a),'hex');else log('Bad hex','er')};
+$('#bCopy').onclick=async()=>{const t=$('#log').innerText;try{await navigator.clipboard.writeText(t);log('Log copied','ok')}catch(e){const r=document.createRange();r.selectNodeContents($('#log'));const s=getSelection();s.removeAllRanges();s.addRange(r);log('Select + copy manually','er')}};
+$('#bClr').onclick=()=>$('#log').innerHTML='';
+log('Ready. Tap Connect.');
+</script></body></html>
